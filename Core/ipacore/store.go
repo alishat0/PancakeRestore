@@ -52,6 +52,15 @@ func (k *fileKeychain) load() (map[string][]byte, error) {
 		return nil, fmt.Errorf("read keychain: %w", err)
 	}
 
+	items, err := k.open(sealed)
+	if err != nil {
+		return k.startFresh(err)
+	}
+
+	return items, nil
+}
+
+func (k *fileKeychain) open(sealed []byte) (map[string][]byte, error) {
 	size := k.aead.NonceSize()
 	if len(sealed) < size {
 		return nil, errors.New("keychain file is damaged")
@@ -59,7 +68,7 @@ func (k *fileKeychain) load() (map[string][]byte, error) {
 
 	plain, err := k.aead.Open(nil, sealed[:size], sealed[size:], nil)
 	if err != nil {
-		return nil, errors.New("keychain file could not be decrypted; sign in again")
+		return nil, errors.New("keychain file could not be decrypted")
 	}
 
 	items := map[string][]byte{}
@@ -68,6 +77,16 @@ func (k *fileKeychain) load() (map[string][]byte, error) {
 	}
 
 	return items, nil
+}
+
+func (k *fileKeychain) startFresh(reason error) (map[string][]byte, error) {
+	if err := os.Rename(k.path, k.path+".unreadable"); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("%v; could not set it aside: %w", reason, err)
+	}
+
+	logWarn("%v; Sign in again.", reason)
+
+	return map[string][]byte{}, nil
 }
 
 func (k *fileKeychain) save(items map[string][]byte) error {

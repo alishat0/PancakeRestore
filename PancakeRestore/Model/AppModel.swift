@@ -16,8 +16,7 @@ final class AppModel: ObservableObject {
     @Published var signingIn = false
     @Published var needsCode = false
     @Published var loginError: String?
-    @Published var signInProgress = CoreProgress(phase: "idle", done: 0, total: 0)
-    @Published var signInSpeed: Double = 0
+    let signInLive = LiveProgress()
 
     @Published var query = ""
     @Published var searchResults: [AppSummary] = []
@@ -37,11 +36,13 @@ final class AppModel: ObservableObject {
     @Published var loadingVersions = false
     @Published var searchError: String?
 
-    @Published var downloading: String?
-    @Published var progress = CoreProgress(phase: "idle", done: 0, total: 0)
-    @Published var bytesPerSecond: Double = 0
-    @Published var downloadError: String?
+    @Published var queue = DownloadQueueStore.load() {
+        didSet { DownloadQueueStore.save(queue) }
+    }
+    let downloadLive = LiveProgress()
     @Published var lastDownload: DownloadedPackage?
+    @Published var savedAccounts: [SavedAccount] = []
+    @Published var accountError: String?
     @Published var rememberPassword = UserDefaults.standard.object(forKey: "rememberPassword") as? Bool ?? true {
         didSet {
             UserDefaults.standard.set(rememberPassword, forKey: "rememberPassword")
@@ -61,6 +62,8 @@ final class AppModel: ObservableObject {
     private var checkedDetails: Set<String> = []
     private let versionCache = VersionCache()
     private var downloadOperation: StoreCore.Operation?
+    private var queueTask: Task<Void, Never>?
+    private var pauseRequested = false
 
     static var downloadsDirectory: URL {
         URL.documentsDirectory.appending(path: "IPAs", directoryHint: .isDirectory)
@@ -70,21 +73,66 @@ final class AppModel: ObservableObject {
         UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
     }
 
+    var active: QueuedDownload? {
+        queue.first { $0.state == .running }
+    }
+
+    var isDownloading: Bool { active != nil }
+
+    var otherAccounts: [SavedAccount] {
+        savedAccounts.filter { !$0.current }
+    }
+
     func refreshAccount() async {
         account = try? await core.call("accountInfo", as: Account.self)
         checkedAccount = true
+        await refreshSavedAccounts()
+        startQueue()
+    }
+
+    func refreshSavedAccounts() async {
+        savedAccounts = (try? await core.call("accounts", as: [SavedAccount].self)) ?? []
+    }
+
+    func switchAccount(to email: String) async {
+        guard !isDownloading else { return }
+        do {
+            _ = try await core.call("switchAccount", ["email": email], as: Empty.self)
+            closeApp()
+            needsCode = false
+            loginError = nil
+            await refreshAccount()
+            ConsoleLog.shared.add("Switched Apple ID")
+            startQueue()
+        } catch {
+            accountError = error.localizedDescription
+            loginError = error.localizedDescription
+        }
+    }
+
+    func addAccount() async {
+        guard !isDownloading else { return }
+        do {
+            _ = try await core.call("addAccount", as: Empty.self)
+            closeApp()
+            account = nil
+            needsCode = false
+            loginError = nil
+            await refreshSavedAccounts()
+            tab = .downgrade
+        } catch {
+            accountError = error.localizedDescription
+        }
     }
 
     func signIn(email: String, password: String, code: String) async {
         signingIn = true
         loginError = nil
-        signInProgress = CoreProgress(phase: "preparing", done: 0, total: 0)
-        signInSpeed = 0
+        signInLive.reset("preparing")
         let operation = StoreCore.Operation()
         let poller = ProgressPoller()
         poller.start(operation) { progress, speed in
-            self.signInProgress = progress
-            self.signInSpeed = speed
+            self.signInLive.update(progress, speed)
         }
         defer {
             poller.stop()
@@ -95,14 +143,16 @@ final class AppModel: ObservableObject {
                 "login", LoginRequest(email: email, password: password, code: code, rememberPassword: rememberPassword),
                 as: Account.self, operation: operation)
             needsCode = false
+            await refreshSavedAccounts()
+            startQueue()
         } catch let error as CoreError where error.kind == "invalidAuthCode" {
             needsCode = true
-            loginError = "That code didn't work or has expired. Check it, or sign in again to get a new one."
+            loginError = "That code or password didn't work. Check your password, then get a new code from Settings › [your name] › Sign-In & Security."
         } catch let error as CoreError where error.kind == "authCodeRequired" {
             needsCode = true
             loginError = code.isEmpty
-                ? "Enter the 6-digit code Apple just sent to your devices."
-                : "That code didn't work. Check it and try again."
+                ? "Enter the 6-digit code Apple sent to your devices. No code? Apple doesn't send one if the password is wrong. Check your password, or get a code from Settings › [your name] › Sign-In & Security."
+                : "That code or password didn't work. Check your password, then get a new code from Settings › [your name] › Sign-In & Security."
         } catch {
             loginError = error.localizedDescription
         }
@@ -112,6 +162,7 @@ final class AppModel: ObservableObject {
         _ = try? await core.call("logout", as: Empty.self)
         account = nil
         closeApp()
+        await refreshSavedAccounts()
     }
 
     func submitQuery() async {
@@ -203,7 +254,7 @@ final class AppModel: ObservableObject {
             details = [:]
         }
         ConsoleLog.shared.add("\(summary.title): downloading version ID \(id) entered by hand")
-        await download(versionID: id)
+        enqueue(versionID: id)
     }
 
     func closeApp() {
@@ -215,7 +266,6 @@ final class AppModel: ObservableObject {
         checkedDetails = []
         latestVersionID = ""
         lastDownload = nil
-        downloadError = nil
     }
 
     func clearSearch() {
@@ -252,7 +302,7 @@ final class AppModel: ObservableObject {
     }
 
     private func pumpDetails() {
-        guard detailsWorker == nil, downloading == nil, let app else { return }
+        guard detailsWorker == nil, !isDownloading, let app else { return }
         let platform = platform
         let token = UUID()
         detailsToken = token
@@ -313,54 +363,134 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func download(versionID: String) async {
-        guard let app, downloading == nil else { return }
+    func isActive(appID: Int64, versionID: String) -> Bool {
+        guard let active else { return false }
+        return active.appId == appID && active.versionId == versionID
+    }
+
+    func isQueued(appID: Int64, versionID: String) -> Bool {
+        queue.contains { $0.appId == appID && $0.versionId == versionID && $0.state == .waiting }
+    }
+
+    func enqueue(versionID: String) {
+        guard let app else { return }
+        if let index = queue.firstIndex(where: { $0.appId == app.id && $0.versionId == versionID }) {
+            if queue[index].state != .running {
+                queue[index].state = .waiting
+                queue[index].resumeWhenActive = false
+            }
+        } else {
+            let name = app.name.isEmpty ? (selected?.name ?? "") : app.name
+            queue.append(QueuedDownload(
+                appId: app.id,
+                bundleId: app.bundleId,
+                name: name,
+                versionId: versionID,
+                displayVersion: details[versionID]?.displayVersion
+            ))
+        }
+        startQueue()
+    }
+
+    func resume(_ item: QueuedDownload) {
+        update(item.id) {
+            $0.state = .waiting
+            $0.resumeWhenActive = false
+        }
+        startQueue()
+    }
+
+    func removeFromQueue(_ item: QueuedDownload) {
+        guard item.state != .running else { return }
+        queue.removeAll { $0.id == item.id }
+    }
+
+    func pauseDownload() {
+        pauseRequested = true
+        downloadOperation?.cancel()
+    }
+
+    func resumeInterruptedDownloads() {
+        var resumed = 0
+        for index in queue.indices where queue[index].resumeWhenActive {
+            queue[index].resumeWhenActive = false
+            queue[index].state = .waiting
+            resumed += 1
+        }
+        if resumed > 0 {
+            ConsoleLog.shared.add("Resuming \(resumed) download(s) that stopped in the background")
+            startQueue()
+        }
+    }
+
+    func startQueue() {
+        guard queueTask == nil else { return }
+        queueTask = Task {
+            while self.account != nil, let next = self.queue.first(where: { $0.state == .waiting }) {
+                await self.run(next.id)
+            }
+            self.queueTask = nil
+            self.pumpDetails()
+        }
+    }
+
+    private func update(_ id: UUID, _ change: (inout QueuedDownload) -> Void) {
+        guard let index = queue.firstIndex(where: { $0.id == id }) else { return }
+        change(&queue[index])
+    }
+
+    private func run(_ id: UUID) async {
+        guard let item = queue.first(where: { $0.id == id }) else { return }
         stopDetails()
-        downloading = versionID
-        downloadError = nil
-        lastDownload = nil
-        progress = CoreProgress(phase: "preparing", done: 0, total: 0)
+        update(id) { $0.state = .running }
+        downloadLive.reset("preparing")
+        pauseRequested = false
 
         let operation = StoreCore.Operation()
         downloadOperation = operation
-        bytesPerSecond = 0
         let poller = ProgressPoller()
         poller.start(operation) { progress, speed in
-            self.progress = progress
-            self.bytesPerSecond = speed
+            self.downloadLive.update(progress, speed)
         }
 
         let request = DownloadRequest(
-            appId: app.id,
-            bundleId: app.bundleId,
+            appId: item.appId,
+            bundleId: item.bundleId,
             platform: platform,
-            versionId: versionID,
+            versionId: item.versionId,
             outputDirectory: Self.downloadsDirectory.path(percentEncoded: false),
             acquireLicense: acquireLicense
         )
 
+        let interrupted = InterruptFlag()
         let background = UIApplication.shared.beginBackgroundTask(withName: "PancakeRestore download") {
+            interrupted.value = true
             operation.cancel()
         }
 
         do {
-            lastDownload = try await core.call("download", request, as: DownloadedPackage.self, operation: operation)
+            let package = try await core.call("download", request, as: DownloadedPackage.self, operation: operation)
+            lastDownload = package
+            queue.removeAll { $0.id == id }
+            downloadsRevision += 1
+        } catch _ where pauseRequested || interrupted.value {
+            update(id) {
+                $0.state = .paused
+                $0.resumeWhenActive = interrupted.value
+            }
+            ConsoleLog.shared.add(interrupted.value
+                ? "\(item.title) paused because PancakeRestore went to the background; it will continue when you come back"
+                : "\(item.title) paused")
         } catch let error as CoreError where error.kind == "passwordTokenExpired" {
-            downloadError = "Apple ended your session. Sign in again to keep downloading."
+            update(id) { $0.state = .failed("Apple ended your session. Sign in again, then tap Resume.") }
             account = nil
         } catch {
-            downloadError = error.localizedDescription
+            update(id) { $0.state = .failed(error.localizedDescription) }
         }
 
         UIApplication.shared.endBackgroundTask(background)
         poller.stop()
         downloadOperation = nil
-        downloading = nil
-        pumpDetails()
-    }
-
-    func cancelDownload() {
-        downloadOperation?.cancel()
     }
 
     func importIPA(_ url: URL) {
@@ -396,4 +526,8 @@ final class AppModel: ObservableObject {
             tab = .downloads
         }
     }
+}
+
+private final class InterruptFlag: @unchecked Sendable {
+    var value = false
 }

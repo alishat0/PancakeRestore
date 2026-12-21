@@ -16,6 +16,10 @@ final class InstallServer: ObservableObject {
     @Published private(set) var bytesSent: Int64 = 0
     private var listener: NWListener?
     private var background: UIBackgroundTaskIdentifier = .invalid
+    private let counter = ByteCounter()
+    private var publisher: Task<Void, Never>?
+    private var idleStop: Task<Void, Never>?
+    private var activeTransfers = 0
 
     func install(ipa: URL, bundleID: String, version: String, title: String) throws {
         stop()
@@ -43,6 +47,17 @@ final class InstallServer: ObservableObject {
         self.listener = listener
         serving = ipa
         bytesSent = 0
+        counter.reset()
+        activeTransfers = 0
+        publisher = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                let total = self.counter.total
+                if total != self.bytesSent { self.bytesSent = total }
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+        }
+        stopWhenIdle(after: 120, reason: "iOS didn't start the install")
 
         background = UIApplication.shared.beginBackgroundTask(withName: "PancakeRestore install") { [weak self] in
             Task { @MainActor in self?.stop() }
@@ -72,7 +87,12 @@ final class InstallServer: ObservableObject {
     }
 
     func stop() {
+        publisher?.cancel()
+        publisher = nil
+        idleStop?.cancel()
+        idleStop = nil
         if serving != nil {
+            bytesSent = counter.total
             ConsoleLog.shared.add("Install: server stopped after sending \(ByteCountFormatter.string(fromByteCount: bytesSent, countStyle: .file))")
         }
         listener?.cancel()
@@ -84,9 +104,35 @@ final class InstallServer: ObservableObject {
         }
     }
 
+    private func stopWhenIdle(after seconds: Int, reason: String) {
+        idleStop?.cancel()
+        idleStop = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard let self, !Task.isCancelled, self.serving != nil, self.activeTransfers == 0 else { return }
+            ConsoleLog.shared.add("Install: \(reason); stopping the server")
+            self.stop()
+        }
+    }
+
+    private func transferStarted() {
+        activeTransfers += 1
+        idleStop?.cancel()
+        idleStop = nil
+    }
+
+    private func transferEnded(complete: Bool) {
+        activeTransfers = max(0, activeTransfers - 1)
+        if complete {
+            stopWhenIdle(after: 5, reason: "iOS has the whole IPA")
+        } else {
+            stopWhenIdle(after: 60, reason: "iOS didn't come back for the IPA")
+        }
+    }
+
     private func handle(_ connection: NWConnection, file: URL) {
         ConsoleLog.shared.add("Install: iOS installer connected")
         connection.start(queue: .global(qos: .userInitiated))
+        let counter = counter
         connection.receive(minimumIncompleteLength: 1, maximumLength: 16 * 1024) { [weak self] data, _, _, _ in
             let request = data.map { String(decoding: $0, as: UTF8.self) } ?? ""
             let line = request.split(separator: "\r\n").first.map(String.init) ?? ""
@@ -109,10 +155,12 @@ final class InstallServer: ObservableObject {
             ]
             Self.send(connection, status: "200 OK", headers: headers) {
                 if parts[0] == "HEAD" {
+                    try? handle.close()
                     connection.cancel()
                 } else {
-                    Self.stream(handle, to: connection) { sent in
-                        Task { @MainActor in self?.bytesSent += sent }
+                    Task { @MainActor in self?.transferStarted() }
+                    Self.stream(handle, to: connection, counter: counter) { complete in
+                        Task { @MainActor in self?.transferEnded(complete: complete) }
                     }
                 }
             }
@@ -126,13 +174,14 @@ final class InstallServer: ObservableObject {
         connection.send(content: Data(head.utf8), completion: .contentProcessed { _ in then() })
     }
 
-    nonisolated private static func stream(_ handle: FileHandle, to connection: NWConnection, sent: @escaping @Sendable (Int64) -> Void) {
+    nonisolated private static func stream(_ handle: FileHandle, to connection: NWConnection, counter: ByteCounter, finished: @escaping @Sendable (Bool) -> Void) {
         let chunk = (try? handle.read(upToCount: 1 << 20)) ?? nil
         guard let chunk, !chunk.isEmpty else {
             try? handle.close()
             Task { @MainActor in ConsoleLog.shared.add("Install: finished sending the IPA; iOS is installing it") }
             connection.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in
                 connection.cancel()
+                finished(true)
             })
             return
         }
@@ -141,10 +190,34 @@ final class InstallServer: ObservableObject {
                 try? handle.close()
                 connection.cancel()
                 Task { @MainActor in ConsoleLog.shared.add(.error, "Install: connection closed early: \(error)") }
+                finished(false)
                 return
             }
-            sent(Int64(chunk.count))
-            stream(handle, to: connection, sent: sent)
+            counter.add(Int64(chunk.count))
+            stream(handle, to: connection, counter: counter, finished: finished)
         })
+    }
+}
+
+final class ByteCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Int64 = 0
+
+    var total: Int64 {
+        lock.lock()
+        defer { lock.unlock() }
+        return value
+    }
+
+    func add(_ bytes: Int64) {
+        lock.lock()
+        value += bytes
+        lock.unlock()
+    }
+
+    func reset() {
+        lock.lock()
+        value = 0
+        lock.unlock()
     }
 }

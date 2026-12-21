@@ -12,7 +12,7 @@ struct ConsoleView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 4) {
                         if log.entries.isEmpty {
-                            Text("Nothing yet. Sign in or download something and each step appears here.")
+                            Text("Nothing yet.")
                                 .foregroundStyle(.secondary)
                                 .padding(.top, 40)
                         }

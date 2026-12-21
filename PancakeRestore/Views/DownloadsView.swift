@@ -48,7 +48,7 @@ struct DownloadsView: View {
                         Text("Serving \(serving.lastPathComponent) to the installer: \(ByteCountFormatter.string(fromByteCount: server.bytesSent, countStyle: .file)) sent.")
                         Button("Stop", role: .destructive) { server.stop() }
                     } footer: {
-                        Text("Keep PancakeRestore open until the app finishes installing.")
+                        Text("Keep PancakeRestore open until iOS has the app. The server stops on its own a few seconds after the IPA is sent.")
                     }
                 }
 

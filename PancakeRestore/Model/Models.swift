@@ -142,3 +142,51 @@ enum QuickHistory {
         return nil
     }
 }
+
+struct SavedAccount: Decodable, Identifiable, Equatable {
+    var email: String
+    var name: String
+    var storeFront: String
+    var current: Bool
+
+    var id: String { email.lowercased() }
+}
+
+struct QueuedDownload: Identifiable, Codable, Equatable {
+    enum State: Codable, Equatable {
+        case waiting
+        case running
+        case paused
+        case failed(String)
+    }
+
+    var id = UUID()
+    var appId: Int64
+    var bundleId: String
+    var name: String
+    var versionId: String
+    var displayVersion: String?
+    var state = State.waiting
+    var resumeWhenActive = false
+
+    var title: String { name.isEmpty ? bundleId : name }
+    var versionText: String { displayVersion.map { "Version \($0)" } ?? "Version ID \(versionId)" }
+}
+
+enum DownloadQueueStore {
+    private static let key = "downloadQueue"
+
+    static func load() -> [QueuedDownload] {
+        guard let data = UserDefaults.standard.data(forKey: key),
+              var items = try? JSONDecoder().decode([QueuedDownload].self, from: data) else { return [] }
+        for index in items.indices where items[index].state == .running {
+            items[index].state = .paused
+        }
+        return items
+    }
+
+    static func save(_ items: [QueuedDownload]) {
+        guard let data = try? JSONEncoder().encode(items) else { return }
+        UserDefaults.standard.set(data, forKey: key)
+    }
+}

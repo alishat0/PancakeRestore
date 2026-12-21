@@ -45,7 +45,7 @@ struct DowngradeView: View {
                         Section { Text(error).foregroundStyle(.red) }
                     }
 
-                    if model.downloading != nil || model.downloadError != nil || model.lastDownload != nil {
+                    if !model.queue.isEmpty || model.lastDownload != nil {
                         downloadSection
                     }
 
@@ -76,6 +76,7 @@ struct DowngradeView: View {
                     }
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle("Downgrade")
             .alert(
                 "Load versions",
@@ -110,8 +111,10 @@ struct DowngradeView: View {
                 isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }),
                 presenting: confirm
             ) { id in
-                Button("Download \(model.details[id]?.displayVersion ?? id)") {
-                    Task { await model.download(versionID: id) }
+                Button(model.isDownloading
+                       ? "Add \(model.details[id]?.displayVersion ?? id) to Queue"
+                       : "Download \(model.details[id]?.displayVersion ?? id)") {
+                    model.enqueue(versionID: id)
                 }
                 Button("Cancel", role: .cancel) {}
             } message: { id in
@@ -238,7 +241,6 @@ struct DowngradeView: View {
             Button {
                 model.manualApp = app
             } label: { Label("Enter a version ID manually", systemImage: "number") }
-            .disabled(model.downloading != nil)
         }
     }
 
@@ -312,27 +314,33 @@ struct DowngradeView: View {
                 if id == model.latestVersionID {
                     Text("Latest").font(.caption).foregroundStyle(.secondary)
                 }
-                if model.downloading == id {
-                    Text(model.progress.percentText ?? "…")
+                if let app = model.app, model.isActive(appID: app.id, versionID: id) {
+                    LivePercent(live: model.downloadLive)
                         .font(.callout.monospacedDigit().weight(.semibold))
                         .foregroundStyle(.tint)
+                } else if let app = model.app, model.isQueued(appID: app.id, versionID: id) {
+                    Text("Queued").font(.caption).foregroundStyle(.secondary)
                 }
             }
         }
-        .disabled(model.downloading != nil)
         .foregroundStyle(.primary)
+        .contextMenu {
+            Button {
+                UIPasteboard.general.string = id
+            } label: { Label("Copy Version ID", systemImage: "doc.on.doc") }
+            if let version = model.details[id]?.displayVersion, !version.isEmpty {
+                Button {
+                    UIPasteboard.general.string = version
+                } label: { Label("Copy Version Number", systemImage: "number") }
+            }
+        }
     }
 
     @ViewBuilder
     private var downloadSection: some View {
-        Section("Download") {
-            if model.downloading != nil {
-                ProgressCard(progress: model.progress, bytesPerSecond: model.bytesPerSecond)
-                Button("Cancel", role: .destructive) { model.cancelDownload() }
-            }
-
-            if let error = model.downloadError {
-                Text(error).foregroundStyle(.red)
+        Section {
+            ForEach(model.queue) { item in
+                queueRow(item)
             }
 
             if let package = model.lastDownload {
@@ -350,6 +358,58 @@ struct DowngradeView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
+        } header: {
+            Text("Downloads")
+        } footer: {
+            if model.queue.contains(where: { $0.state != .waiting }) {
+                Text("Paused downloads continue from where they stopped. Unfinished files can be cleared in Settings › Storage.")
+            }
         }
+    }
+
+    @ViewBuilder
+    private func queueRow(_ item: QueuedDownload) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(item.title).lineLimit(1)
+                Spacer()
+                Text(item.versionText)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+
+            switch item.state {
+            case .running:
+                LiveProgressCard(live: model.downloadLive)
+                Button("Pause") { model.pauseDownload() }
+                    .buttonStyle(.borderless)
+            case .waiting:
+                HStack {
+                    Text("Waiting").foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Remove", role: .destructive) { model.removeFromQueue(item) }
+                }
+                .buttonStyle(.borderless)
+            case .paused:
+                HStack {
+                    Text(item.resumeWhenActive ? "Paused in the background" : "Paused").foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Resume") { model.resume(item) }
+                    Button("Remove", role: .destructive) { model.removeFromQueue(item) }
+                }
+                .buttonStyle(.borderless)
+            case .failed(let message):
+                Text(message)
+                    .font(.callout)
+                    .foregroundStyle(.red)
+                HStack {
+                    Button("Try Again") { model.resume(item) }
+                    Spacer()
+                    Button("Remove", role: .destructive) { model.removeFromQueue(item) }
+                }
+                .buttonStyle(.borderless)
+            }
+        }
+        .padding(.vertical, 2)
     }
 }

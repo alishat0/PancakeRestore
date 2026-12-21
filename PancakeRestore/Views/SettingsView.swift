@@ -4,20 +4,52 @@ import SwiftUI
 struct SettingsView: View {
     @EnvironmentObject private var model: AppModel
     @State private var confirmSignOut = false
-    @State private var cacheSize = ""
+    @State private var storageTotal = ""
     @ObservedObject private var server = InstallServer.shared
     @ObservedObject private var updates = UpdateChecker.shared
 
     var body: some View {
         NavigationStack {
             Form {
-                Section("Account") {
+                Section {
                     if let account = model.account {
                         LabeledContent("Apple ID", value: account.email)
                         if !account.name.isEmpty { LabeledContent("Name", value: account.name) }
-                        Button("Sign Out", role: .destructive) { confirmSignOut = true }
                     } else {
                         Text("Not signed in").foregroundStyle(.secondary)
+                    }
+                    ForEach(model.otherAccounts) { saved in
+                        Button {
+                            Task { await model.switchAccount(to: saved.email) }
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(saved.email)
+                                    if !saved.name.isEmpty {
+                                        Text(saved.name)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                                Spacer()
+                                Text("Switch").foregroundStyle(.tint)
+                            }
+                        }
+                        .foregroundStyle(.primary)
+                        .disabled(model.isDownloading)
+                    }
+                    if model.account != nil {
+                        Button("Add Another Apple ID") { Task { await model.addAccount() } }
+                            .disabled(model.isDownloading)
+                        Button("Sign Out", role: .destructive) { confirmSignOut = true }
+                    }
+                } header: {
+                    Text("Account")
+                } footer: {
+                    if model.isDownloading && !model.otherAccounts.isEmpty {
+                        Text("Pause or finish downloads before switching Apple IDs.")
+                    } else if !model.otherAccounts.isEmpty {
+                        Text("Every Apple ID here stays signed in on this device. Sign Out removes only the current one.")
                     }
                 }
 
@@ -44,12 +76,11 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    LabeledContent("Cached Apple components", value: cacheSize)
-                    Button("Clear cache", role: .destructive) {
-                        clearCaches()
+                    NavigationLink {
+                        StorageView()
+                    } label: {
+                        LabeledContent("Storage", value: storageTotal)
                     }
-                } footer: {
-                    Text("About 242 MB downloaded from Apple on first sign-in. Clearing it means the next sign-in downloads it again.")
                 }
 
                 Section("About") {
@@ -82,30 +113,22 @@ struct SettingsView: View {
                     MadeByFooter()
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
             .readableWidth()
             .navigationTitle("Settings")
-            .onAppear { cacheSize = measureCaches() }
+            .onAppear { storageTotal = StorageSizes.format(StorageSizes.measure().total) }
+            .alert("Couldn't switch Apple ID", isPresented: Binding(get: { model.accountError != nil }, set: { if !$0 { model.accountError = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(model.accountError ?? "")
+            }
             .confirmationDialog("Sign out of \(model.account?.email ?? "")?", isPresented: $confirmSignOut, titleVisibility: .visible) {
                 Button("Sign Out", role: .destructive) { Task { await model.signOut() } }
+            } message: {
+                if !model.otherAccounts.isEmpty {
+                    Text("Your other saved Apple IDs stay on this device.")
+                }
             }
         }
-    }
-
-    private var cachesDirectory: URL { URL.cachesDirectory }
-
-    private func measureCaches() -> String {
-        var total: Int64 = 0
-        if let enumerator = FileManager.default.enumerator(at: cachesDirectory, includingPropertiesForKeys: [.fileSizeKey]) {
-            for case let file as URL in enumerator {
-                total += Int64((try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
-            }
-        }
-        return ByteCountFormatter.string(fromByteCount: total, countStyle: .file)
-    }
-
-    private func clearCaches() {
-        let items = (try? FileManager.default.contentsOfDirectory(at: cachesDirectory, includingPropertiesForKeys: nil)) ?? []
-        for item in items { try? FileManager.default.removeItem(at: item) }
-        cacheSize = measureCaches()
     }
 }

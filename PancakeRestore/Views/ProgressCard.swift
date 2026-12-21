@@ -98,3 +98,46 @@ final class ProgressPoller {
         task = nil
     }
 }
+
+@MainActor
+final class LiveProgress: ObservableObject {
+    @Published private(set) var progress = CoreProgress(phase: "idle", done: 0, total: 0)
+    @Published private(set) var bytesPerSecond: Double = 0
+
+    func update(_ progress: CoreProgress, _ speed: Double) {
+        if progress != self.progress { self.progress = progress }
+        if speed != bytesPerSecond { bytesPerSecond = speed }
+    }
+
+    func reset(_ phase: String) {
+        update(CoreProgress(phase: phase, done: 0, total: 0), 0)
+    }
+}
+
+struct LiveProgressCard: View {
+    @ObservedObject var live: LiveProgress
+
+    var body: some View {
+        ProgressCard(progress: live.progress, bytesPerSecond: live.bytesPerSecond)
+    }
+}
+
+struct LivePercent: View {
+    @ObservedObject var live: LiveProgress
+
+    var body: some View {
+        Text(live.progress.percentText ?? "…")
+    }
+}
+
+struct LivePhaseNote: View {
+    @ObservedObject var live: LiveProgress
+    var phase: String
+    var text: String
+
+    var body: some View {
+        if live.progress.phase == phase {
+            Text(text)
+        }
+    }
+}

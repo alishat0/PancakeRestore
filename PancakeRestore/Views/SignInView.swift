@@ -45,11 +45,13 @@ struct SignInView: View {
 
                 if model.signingIn {
                     Section {
-                        ProgressCard(progress: model.signInProgress, bytesPerSecond: model.signInSpeed)
+                        LiveProgressCard(live: model.signInLive)
                     } footer: {
-                        if model.signInProgress.phase == "downloadingComponents" {
-                            Text("Only the first sign-in downloads these, straight from Apple. Keep PancakeRestore open.")
-                        }
+                        LivePhaseNote(
+                            live: model.signInLive,
+                            phase: "downloadingComponents",
+                            text: "Only the first sign-in downloads these, straight from Apple. Keep PancakeRestore open."
+                        )
                     }
                 }
 
@@ -62,13 +64,51 @@ struct SignInView: View {
                     .disabled(email.isEmpty || password.isEmpty || model.signingIn || (model.needsCode && code.count < 6))
                 }
 
+                if !model.savedAccounts.isEmpty {
+                    Section {
+                        ForEach(model.savedAccounts) { saved in
+                            Button {
+                                Task { await model.switchAccount(to: saved.email) }
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(saved.email)
+                                        if !saved.name.isEmpty {
+                                            Text(saved.name)
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    Spacer()
+                                    Text("Use").foregroundStyle(.tint)
+                                }
+                            }
+                            .foregroundStyle(.primary)
+                            .disabled(model.signingIn)
+                        }
+                    } header: {
+                        Text("Saved Apple IDs")
+                    } footer: {
+                        Text("Or sign in with another Apple ID above.")
+                    }
+                }
+
                 Section {
                 } footer: {
                     MadeByFooter()
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
             .readableWidth()
             .navigationTitle("Sign In")
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") {
+                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                    }
+                }
+            }
             .onChange(of: model.needsCode) { needed in codeFocused = needed }
         }
     }

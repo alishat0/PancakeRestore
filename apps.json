@@ -22,6 +22,15 @@
       "screenshots": [],
       "versions": [
         {
+          "version": "0.4",
+          "buildVersion": "4",
+          "date": "2026-12-21",
+          "localizedDescription": "- Download queue: pick more versions while one is downloading.\n- Pause and resume downloads. Downloads stopped in the background continue when you come back.\n- More than one Apple ID: add another in Settings and switch between them.\n- New Storage page in Settings.\n- Long-press a version to copy its version ID or version number.\n- Clearer message when a 2FA code doesn't arrive or doesn't work.\n- Fixed PancakeRestore getting stuck when its saved sign-in can't be read.\n- Fixed the app lagging while downloading and installing.\n- The install server now stops on its own once iOS has the app.",
+          "downloadURL": "https://github.com/alishat0/PancakeRestore/releases/download/v0.4/PancakeRestore.ipa",
+          "size": 20118335,
+          "minOSVersion": "16.4"
+        },
+        {
           "version": "0.3",
           "buildVersion": "3",
           "date": "2026-12-18",

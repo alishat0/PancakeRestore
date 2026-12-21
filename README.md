@@ -69,6 +69,8 @@ Then:
 
 PancakeRestore remembers your password, encrypted on your device, so it can sign you back in when Apple asks. If you'd rather it never stored your password, turn off **Remember password**. You'll then need to sign in again whenever Apple ends your session.
 
+You can pick more versions while one is downloading; they're added to a queue. Downloads can be paused and continue from where they stopped, including after PancakeRestore was in the background. To use more than one Apple ID, tap **Add Another Apple ID** in Settings and switch between them there. **Settings › Storage** shows what PancakeRestore is using and lets you clear it.
+
 You can also share an IPA from Files, Safari or AirDrop to PancakeRestore to add it to **Downloads** and install it from there. Only App Store IPAs that still have their licence will install, like the ones PancakeRestore downloads.
 
 PancakeRestore checks GitHub for new releases when it opens and shows a banner when one is out.
@@ -81,6 +83,7 @@ PancakeRestore checks GitHub for new releases when it opens and shows a banner w
 - **App went back to the latest version:** iOS updated it automatically. Turn off **Settings › App Store › App Updates** and install the old version again.
 - **Install doesn't start:** The install link needs an online manifest service (default `api.palera.in`). If it's down, change it in Settings.
 - **App crashes on launch:** Only install downgraded apps with the **Install** button. Re-signing App Store IPAs with SideStore, AltStore or LiveContainer breaks them.
+- **Download stopped part-way:** Tap **Resume** on the Downgrade screen. It continues from where it stopped.
 - **Anything else:** Open the **Console** tab, copy the log and include it in your issue. It never contains passwords, tokens or 2FA codes.
 
 ## Credits

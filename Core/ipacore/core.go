@@ -163,8 +163,24 @@ func run(op int64, method string, raw []byte) (any, error) {
 	callMu.Lock()
 	defer callMu.Unlock()
 
-	if method == "logout" {
+	switch method {
+	case "logout":
 		return nil, c.logout()
+	case "addAccount":
+		_ = c.jar.Save()
+
+		return nil, c.addAccount()
+	case "switchAccount":
+		var args struct {
+			Email string `json:"email"`
+		}
+		if err := json.Unmarshal(raw, &args); err != nil {
+			return nil, err
+		}
+
+		_ = c.jar.Save()
+
+		return nil, c.switchAccount(args.Email)
 	}
 
 	defer func() { _ = c.jar.Save() }()
@@ -186,6 +202,8 @@ func run(op int64, method string, raw []byte) (any, error) {
 		return c.login(op, args)
 	case "forgetPassword":
 		return nil, c.forgetPassword()
+	case "accounts":
+		return c.listAccounts()
 	case "lookup":
 		var args appArgs
 		if err := json.Unmarshal(raw, &args); err != nil {
@@ -280,6 +298,10 @@ func (c *core) login(op int64, args loginArgs) (any, error) {
 		}
 	}
 
+	if err := c.rememberCurrentAccount(); err != nil {
+		logWarn("Could not save this Apple ID for switching: %v", err)
+	}
+
 	return accountResult{Email: out.Account.Email, Name: out.Account.Name, StoreFront: out.Account.StoreFront}, nil
 }
 
@@ -360,6 +382,10 @@ func watchSignIn(op int64) signInWatch {
 }
 
 func (c *core) forgetPassword() error {
+	if err := c.forgetSavedPasswords(); err != nil {
+		return err
+	}
+
 	data, err := c.keychain.Get("account")
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -403,6 +429,22 @@ func describeApp(args appArgs) string {
 }
 
 func (c *core) logout() error {
+	if others, err := c.otherSavedAccounts(); err == nil && len(others) > 0 {
+		_ = c.store.Revoke()
+
+		if err := c.storeSavedAccounts(others); err != nil {
+			return err
+		}
+
+		if err := c.removeKeychainItem(kbsyncKey); err != nil {
+			return err
+		}
+
+		logInfo("Signed out; %d other Apple ID(s) are still saved", len(others))
+
+		return initialise(c.config)
+	}
+
 	_ = c.store.Revoke()
 
 	if err := c.keychain.wipe(); err != nil {
@@ -414,6 +456,19 @@ func (c *core) logout() error {
 	}
 
 	return initialise(c.config)
+}
+
+func (c *core) otherSavedAccounts() (map[string]json.RawMessage, error) {
+	saved, err := c.savedAccounts()
+	if err != nil {
+		return nil, err
+	}
+
+	if account, err := c.account(); err == nil {
+		delete(saved, accountKey(account.Email))
+	}
+
+	return saved, nil
 }
 
 type appArgs struct {

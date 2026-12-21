@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4
+
+- Download queue: pick more versions while one is downloading.
+- Pause and resume downloads. Downloads stopped in the background continue when you come back.
+- More than one Apple ID: add another in Settings and switch between them.
+- New Storage page in Settings.
+- Long-press a version to copy its version ID or version number.
+- Clearer message when a 2FA code doesn't arrive or doesn't work.
+- Fixed PancakeRestore getting stuck when its saved sign-in can't be read.
+- Fixed the app lagging while downloading and installing.
+- The install server now stops on its own once iOS has the app.
+
 ## 0.3
 
 - Fixed **Get licence for free apps** when loading versions from Apple: free apps the Apple ID has never downloaded now load.

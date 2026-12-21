@@ -24,6 +24,7 @@ struct PancakeRestoreApp: App {
 
 struct RootView: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         TabView(selection: $model.tab) {
@@ -50,6 +51,11 @@ struct RootView: View {
             SettingsView()
                 .tabItem { Label("Settings", systemImage: "gearshape") }
                 .tag(AppTab.settings)
+        }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active {
+                model.resumeInterruptedDownloads()
+            }
         }
     }
 }
