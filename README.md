@@ -4,7 +4,7 @@
   <br>
   <h1>PancakeRestore</h1>
   <p>Jailed iOS app downgrader built on <a href="https://github.com/majd/ipatool">ipatool</a>, in the spirit of <a href="https://github.com/jailbreakdotparty/PancakeStore">PancakeStore</a>.</p>
-  <p>Supports iOS 16.4 and later. No jailbreak, JIT or computer needed once installed.</p>
+  <p>Supports iOS 16.0 and later. No jailbreak, JIT or computer needed once installed.</p>
   <p><a href="https://github.com/alishat0/PancakeRestore/releases">Releases</a> • <a href="https://github.com/alishat0/PancakeRestore/issues">Issues</a></p>
 </div>
 
@@ -28,7 +28,7 @@ Once you're signed in, it lists an app's old versions, downloads the one you pic
 
 ## Installation
 Please make sure that the following requirements are met:
-- Your device is running iOS 16.4 or later.
+- Your device is running iOS 16.0 or later.
 - You have an Apple ID. Two-factor authentication works but isn't required.
 - You have a sideloading method of your choice. (LiveContainer works!)
 

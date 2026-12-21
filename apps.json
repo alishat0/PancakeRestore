@@ -22,6 +22,15 @@
       "screenshots": [],
       "versions": [
         {
+          "version": "0.4.1",
+          "buildVersion": "4",
+          "date": "2026-12-21",
+          "localizedDescription": "",
+          "downloadURL": "https://github.com/alishat0/PancakeRestore/releases/download/v0.4.1/PancakeRestore.ipa",
+          "size": 20118424,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "0.4",
           "buildVersion": "4",
           "date": "2026-12-21",
