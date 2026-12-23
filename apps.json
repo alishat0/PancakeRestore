@@ -22,6 +22,15 @@
       "screenshots": [],
       "versions": [
         {
+          "version": "0.5",
+          "buildVersion": "5",
+          "date": "2026-12-27",
+          "localizedDescription": "- Purchased apps: browse everything your Apple ID has, including apps removed from the App Store.\n- Reinstall list in Downloads: put back the same version of an app in one tap.\n- Versions load straight away when you open an app. Choose where they come from in Settings.\n- Pull down to refresh the version list.\n- Long-press an app to add it to Favourites, share its link, or copy its app ID or bundle ID.\n- Send a New Code button when Apple asks for a 2FA code.\n- Updated to the latest ipatool, which fixes a sign-in problem and the \"pinned image\" error.\n- Fixed a multiple Apple ID cookie issue. If you use more than one, sign out of all of them once and sign back in.\n- Fixed sign-in looking stuck at 98%.",
+          "downloadURL": "https://github.com/alishat0/PancakeRestore/releases/download/v0.5/PancakeRestore.ipa",
+          "size": 20247982,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "0.4.1",
           "buildVersion": "4",
           "date": "2026-12-21",

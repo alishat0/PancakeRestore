@@ -16,43 +16,38 @@ final class InstallServer: ObservableObject {
     @Published private(set) var bytesSent: Int64 = 0
     private var listener: NWListener?
     private var background: UIBackgroundTaskIdentifier = .invalid
-    private let counter = ByteCounter()
+    private var session: InstallSession?
+    private var connections: [NWConnection] = []
     private var publisher: Task<Void, Never>?
     private var idleStop: Task<Void, Never>?
-    private var activeTransfers = 0
 
-    func install(ipa: URL, bundleID: String, version: String, title: String) throws {
-        stop()
+    func install(ipa: URL, bundleID: String, version: String, title: String, record: InstallRecord) async throws {
+        closeServer()
 
+        let session = InstallSession(record)
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
         let listener = try NWListener(using: parameters)
         listener.newConnectionHandler = { [weak self] connection in
-            Task { @MainActor in self?.handle(connection, file: ipa) }
-        }
-
-        let ready = DispatchSemaphore(value: 0)
-        listener.stateUpdateHandler = { state in
-            if case .ready = state { ready.signal() }
-            if case .failed = state { ready.signal() }
-        }
-        listener.start(queue: .global(qos: .userInitiated))
-        _ = ready.wait(timeout: .now() + 3)
-
-        guard let port = listener.port?.rawValue else {
-            listener.cancel()
-            throw CoreError(kind: "install", message: "Could not start the local install server.")
+            Task { @MainActor in self?.handle(connection, file: ipa, session: session) }
         }
 
         self.listener = listener
+        let ready = await Self.start(listener)
+        guard self.listener === listener else { return }
+
+        guard ready, let port = listener.port?.rawValue else {
+            stop()
+            throw CoreError(kind: "install", message: "Could not start the local install server.")
+        }
+
+        self.session = session
         serving = ipa
         bytesSent = 0
-        counter.reset()
-        activeTransfers = 0
         publisher = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
-                let total = self.counter.total
+                let total = session.counter.total
                 if total != self.bytesSent { self.bytesSent = total }
                 try? await Task.sleep(for: .milliseconds(500))
             }
@@ -86,18 +81,41 @@ final class InstallServer: ObservableObject {
         }
     }
 
+    nonisolated private static func start(_ listener: NWListener) async -> Bool {
+        let queue = DispatchQueue(label: "pancakerestore.install", qos: .userInitiated)
+        return await withCheckedContinuation { continuation in
+            let waiter = ReadyWaiter(continuation)
+            listener.stateUpdateHandler = { state in
+                switch state {
+                case .ready: waiter.finish(true)
+                case .failed, .cancelled: waiter.finish(false)
+                default: break
+                }
+            }
+            listener.start(queue: queue)
+            queue.asyncAfter(deadline: .now() + 3) { waiter.finish(false) }
+        }
+    }
+
     func stop() {
+        closeServer()
+        connections.forEach { $0.cancel() }
+        connections = []
+    }
+
+    private func closeServer() {
         publisher?.cancel()
         publisher = nil
         idleStop?.cancel()
         idleStop = nil
         if serving != nil {
-            bytesSent = counter.total
+            bytesSent = session?.counter.total ?? bytesSent
             ConsoleLog.shared.add("Install: server stopped after sending \(ByteCountFormatter.string(fromByteCount: bytesSent, countStyle: .file))")
         }
         listener?.cancel()
         listener = nil
         serving = nil
+        session = nil
         if background != .invalid {
             UIApplication.shared.endBackgroundTask(background)
             background = .invalid
@@ -108,20 +126,24 @@ final class InstallServer: ObservableObject {
         idleStop?.cancel()
         idleStop = Task { [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
-            guard let self, !Task.isCancelled, self.serving != nil, self.activeTransfers == 0 else { return }
+            guard let self, !Task.isCancelled, self.serving != nil, self.session?.transfers == 0 else { return }
             ConsoleLog.shared.add("Install: \(reason); stopping the server")
             self.stop()
         }
     }
 
-    private func transferStarted() {
-        activeTransfers += 1
+    private func transferStarted(_ session: InstallSession) {
+        session.transfers += 1
+        guard session === self.session else { return }
         idleStop?.cancel()
         idleStop = nil
     }
 
-    private func transferEnded(complete: Bool) {
-        activeTransfers = max(0, activeTransfers - 1)
+    private func transferEnded(_ session: InstallSession, _ connection: NWConnection, complete: Bool) {
+        session.transfers = max(0, session.transfers - 1)
+        connections.removeAll { $0 === connection }
+        if complete { InstallLog.shared.add(session.record) }
+        guard session === self.session else { return }
         if complete {
             stopWhenIdle(after: 5, reason: "iOS has the whole IPA")
         } else {
@@ -129,10 +151,13 @@ final class InstallServer: ObservableObject {
         }
     }
 
-    private func handle(_ connection: NWConnection, file: URL) {
+    private func handle(_ connection: NWConnection, file: URL, session: InstallSession) {
+        guard session === self.session else {
+            connection.cancel()
+            return
+        }
         ConsoleLog.shared.add("Install: iOS installer connected")
         connection.start(queue: .global(qos: .userInitiated))
-        let counter = counter
         connection.receive(minimumIncompleteLength: 1, maximumLength: 16 * 1024) { [weak self] data, _, _, _ in
             let request = data.map { String(decoding: $0, as: UTF8.self) } ?? ""
             let line = request.split(separator: "\r\n").first.map(String.init) ?? ""
@@ -158,9 +183,12 @@ final class InstallServer: ObservableObject {
                     try? handle.close()
                     connection.cancel()
                 } else {
-                    Task { @MainActor in self?.transferStarted() }
-                    Self.stream(handle, to: connection, counter: counter) { complete in
-                        Task { @MainActor in self?.transferEnded(complete: complete) }
+                    Task { @MainActor in
+                        self?.connections.append(connection)
+                        self?.transferStarted(session)
+                    }
+                    Self.stream(handle, to: connection, counter: session.counter) { complete in
+                        Task { @MainActor in self?.transferEnded(session, connection, complete: complete) }
                     }
                 }
             }
@@ -199,6 +227,33 @@ final class InstallServer: ObservableObject {
     }
 }
 
+private final class InstallSession: @unchecked Sendable {
+    let record: InstallRecord
+    let counter = ByteCounter()
+    var transfers = 0
+
+    init(_ record: InstallRecord) {
+        self.record = record
+    }
+}
+
+private final class ReadyWaiter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Bool, Never>?
+
+    init(_ continuation: CheckedContinuation<Bool, Never>) {
+        self.continuation = continuation
+    }
+
+    func finish(_ ready: Bool) {
+        lock.lock()
+        let waiting = continuation
+        continuation = nil
+        lock.unlock()
+        waiting?.resume(returning: ready)
+    }
+}
+
 final class ByteCounter: @unchecked Sendable {
     private let lock = NSLock()
     private var value: Int64 = 0
@@ -212,12 +267,6 @@ final class ByteCounter: @unchecked Sendable {
     func add(_ bytes: Int64) {
         lock.lock()
         value += bytes
-        lock.unlock()
-    }
-
-    func reset() {
-        lock.lock()
-        value = 0
         lock.unlock()
     }
 }

@@ -8,13 +8,42 @@ struct AppSummary: Codable, Hashable, Identifiable {
     var artworkURL: URL?
     var price: String
 
-    var title: String { name.isEmpty ? bundleId : name }
+    var key: String {
+        id == 0 ? bundleId.lowercased() : String(id)
+    }
+
+    var title: String {
+        if !name.isEmpty { return name }
+        return bundleId.isEmpty ? "App \(id)" : bundleId
+    }
+
+    var storeURL: URL? {
+        id == 0 ? nil : URL(string: "https://apps.apple.com/app/id\(id)")
+    }
 }
 
-enum VersionSource {
+enum VersionMode: String, CaseIterable, Identifiable {
+    case automatic
     case server
     case apple
-    case manual
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .automatic: return "Automatic"
+        case .server: return "Version server only"
+        case .apple: return "Apple only"
+        }
+    }
+
+    var explanation: String {
+        switch self {
+        case .automatic: return "Shows the version server's list (bilin.eu.org) straight away, then checks it with Apple."
+        case .server: return "Fast, but the list may miss some versions. Apple isn't asked until you download."
+        case .apple: return "Slower. Version numbers load as you scroll, and nothing goes to the version server."
+        }
+    }
 }
 
 struct StoreRegion: Identifiable, Hashable {
@@ -43,13 +72,21 @@ struct StoreRegion: Identifiable, Hashable {
 
 enum AppDirectory {
     private struct Response: Decodable {
-        var results: [Item]
+        var results: [Entry]
+    }
+
+    private struct Entry: Decodable {
+        var item: Item?
+
+        init(from decoder: Decoder) throws {
+            item = try? Item(from: decoder)
+        }
     }
 
     private struct Item: Decodable {
         var trackId: Int64
-        var bundleId: String
-        var trackName: String
+        var bundleId: String?
+        var trackName: String?
         var artistName: String?
         var artworkUrl100: String?
         var formattedPrice: String?
@@ -74,6 +111,14 @@ enum AppDirectory {
         return try? await fetch("lookup", items).first
     }
 
+    static func lookup(ids: [Int64], region: String) async throws -> [AppSummary] {
+        try await fetch("lookup", [
+            URLQueryItem(name: "country", value: region.lowercased()),
+            URLQueryItem(name: "id", value: ids.map { String($0) }.joined(separator: ",")),
+            URLQueryItem(name: "limit", value: "200"),
+        ])
+    }
+
     private static func fetch(_ path: String, _ items: [URLQueryItem]) async throws -> [AppSummary] {
         var components = URLComponents(string: "https://itunes.apple.com/\(path)")
         components?.queryItems = items
@@ -84,11 +129,11 @@ enum AppDirectory {
         guard (response as? HTTPURLResponse)?.statusCode == 200 else {
             throw CoreError(kind: "search", message: "The App Store search didn't respond. Try again in a moment.")
         }
-        return try JSONDecoder().decode(Response.self, from: data).results.map { item in
+        return try JSONDecoder().decode(Response.self, from: data).results.compactMap(\.item).map { item in
             AppSummary(
                 id: item.trackId,
-                bundleId: item.bundleId,
-                name: item.trackName,
+                bundleId: item.bundleId ?? "",
+                name: item.trackName ?? "",
                 developer: item.artistName ?? "",
                 artworkURL: item.artworkUrl100.flatMap(URL.init(string:)),
                 price: item.formattedPrice ?? ""
@@ -108,7 +153,7 @@ struct AppLibrary {
     static func saveFavourites(_ apps: [AppSummary]) { save(apps, favouritesKey) }
 
     static func addingRecent(_ app: AppSummary, to recents: [AppSummary]) -> [AppSummary] {
-        let updated = Array(([app] + recents.filter { $0.id != app.id }).prefix(recentLimit))
+        let updated = Array(([app] + recents.filter { $0.key != app.key }).prefix(recentLimit))
         save(updated, recentsKey)
         return updated
     }

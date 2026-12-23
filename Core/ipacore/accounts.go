@@ -1,10 +1,14 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -25,6 +29,47 @@ type savedAccountResult struct {
 
 func accountKey(email string) string {
 	return strings.ToLower(strings.TrimSpace(email))
+}
+
+func (c *core) cookiePath(email string) string {
+	if email == "" {
+		return filepath.Join(c.config.StateDirectory, "cookies")
+	}
+
+	sum := sha256.Sum256([]byte(accountKey(email)))
+
+	return filepath.Join(c.config.StateDirectory, "account-cookies-"+hex.EncodeToString(sum[:8]))
+}
+
+func (c *core) moveCookies(from, to string) error {
+	if err := removeFile(c.cookiePath(to)); err != nil {
+		return err
+	}
+
+	err := os.Rename(c.cookiePath(from), c.cookiePath(to))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+
+	return err
+}
+
+func (c *core) stashCookies() error {
+	account, err := c.account()
+	if err != nil || account.Email == "" {
+		return removeFile(c.cookiePath(""))
+	}
+
+	return c.moveCookies("", account.Email)
+}
+
+func removeFile(path string) error {
+	err := os.Remove(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+
+	return err
 }
 
 func (c *core) savedAccounts() (map[string]json.RawMessage, error) {
@@ -143,7 +188,15 @@ func (c *core) switchAccount(email string) error {
 		return fmt.Errorf("%s isn't saved on this device; sign in to add it", maskEmail(email))
 	}
 
+	if err := c.stashCookies(); err != nil {
+		return err
+	}
+
 	if err := c.keychain.Set("account", raw); err != nil {
+		return err
+	}
+
+	if err := c.moveCookies(email, ""); err != nil {
 		return err
 	}
 
@@ -158,6 +211,10 @@ func (c *core) switchAccount(email string) error {
 
 func (c *core) addAccount() error {
 	if err := c.rememberCurrentAccount(); err != nil {
+		return err
+	}
+
+	if err := c.stashCookies(); err != nil {
 		return err
 	}
 

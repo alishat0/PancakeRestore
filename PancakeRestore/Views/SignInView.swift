@@ -52,16 +52,30 @@ struct SignInView: View {
                             phase: "downloadingComponents",
                             text: "Only the first sign-in downloads these, straight from Apple. Keep PancakeRestore open."
                         )
+                        LivePhaseNote(
+                            live: model.signInLive,
+                            phase: "unpackingComponents",
+                            text: "This can take a few minutes. Keep PancakeRestore open, or it may have to download them again."
+                        )
                     }
                 }
 
                 Section {
                     Button {
+                        hideKeyboard()
                         Task { await model.signIn(email: email, password: password, code: code) }
                     } label: {
                         Text(model.needsCode ? "Verify" : "Sign In")
                     }
                     .disabled(email.isEmpty || password.isEmpty || model.signingIn || (model.needsCode && code.count < 6))
+                    if model.needsCode {
+                        Button("Send a New Code") {
+                            code = ""
+                            hideKeyboard()
+                            Task { await model.signIn(email: email, password: password, code: "") }
+                        }
+                        .disabled(email.isEmpty || password.isEmpty || model.signingIn)
+                    }
                 }
 
                 if !model.savedAccounts.isEmpty {
@@ -104,9 +118,7 @@ struct SignInView: View {
             .toolbar {
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
-                    Button("Done") {
-                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-                    }
+                    Button("Done") { hideKeyboard() }
                 }
             }
             .onChange(of: model.needsCode) { needed in codeFocused = needed }

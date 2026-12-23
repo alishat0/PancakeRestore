@@ -36,6 +36,15 @@ struct DownloadedPackage: Decodable {
     var displayVersion: String
     var build: String?
     var name: String
+    var appId: Int64?
+    var versionId: String?
+}
+
+struct PurchasedApp: Codable, Identifiable, Equatable {
+    var id: Int64
+    var bundleId: String
+    var name: String
+    var purchaseDate: String?
 }
 
 struct AppQuery: Encodable, Equatable {
@@ -89,6 +98,43 @@ struct LoginRequest: Encodable {
     var password: String
     var code: String
     var rememberPassword: Bool
+}
+
+struct AppArtwork: Decodable {
+    var url: String
+}
+
+struct PurchasedCache: Codable {
+    var owner: String
+    var region: String
+    var saved: Date
+    var apps: [PurchasedApp]
+    var listings: [AppSummary]
+    var removed: [Int64]
+    var artwork: [Int64: URL]
+
+    private static var file: URL {
+        URL.applicationSupportDirectory
+            .appending(path: "version-cache", directoryHint: .isDirectory)
+            .appending(path: "purchased.json")
+    }
+
+    static func load(owner: String) -> PurchasedCache? {
+        guard let data = try? Data(contentsOf: file),
+              let cache = try? JSONDecoder().decode(PurchasedCache.self, from: data),
+              cache.owner == owner else { return nil }
+        return cache
+    }
+
+    func store() {
+        guard let data = try? JSONEncoder().encode(self) else { return }
+        try? FileManager.default.createDirectory(at: Self.file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: Self.file, options: .atomic)
+    }
+
+    static func remove() {
+        try? FileManager.default.removeItem(at: file)
+    }
 }
 
 struct VersionCache: Sendable {
@@ -168,6 +214,7 @@ struct QueuedDownload: Identifiable, Codable, Equatable {
     var displayVersion: String?
     var state = State.waiting
     var resumeWhenActive = false
+    var installWhenDone: Bool?
 
     var title: String { name.isEmpty ? bundleId : name }
     var versionText: String { displayVersion.map { "Version \($0)" } ?? "Version ID \(versionId)" }

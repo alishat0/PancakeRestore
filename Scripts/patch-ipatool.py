@@ -48,8 +48,20 @@ edit(assets / "assets.go",
      "\tl.installed = &bundle\n"
      "\tassetsLoaded.Store(true)\n")
 
-edit(root / "internal/store/backend.go",
-     "\tif operation != \"authenticate\" {\n",
-     "\tif operation != \"authenticate\" && operation != \"purchase\" {\n")
+edit(root / "pkg/appstore/appstore_owned_apps.go",
+     "\tMaxOwnedAppsLimit     = 100\n",
+     "\tMaxOwnedAppsLimit     = 100000\n")
+
+versions = root / "pkg/appstore/appstore_list_versions.go"
+
+edit(versions,
+     "\tLatestExternalVersionID    string\n}",
+     "\tLatestExternalVersionID    string\n"
+     "\tArtworkURL                 string\n}")
+
+edit(versions,
+     "\t\tLatestExternalVersionID:    fmt.Sprintf(\"%v\", latestExternalVersionID),\n",
+     "\t\tLatestExternalVersionID:    fmt.Sprintf(\"%v\", latestExternalVersionID),\n"
+     "\t\tArtworkURL:                 item.ArtworkURL,\n")
 
 print("ipatool patched for PancakeRestore")

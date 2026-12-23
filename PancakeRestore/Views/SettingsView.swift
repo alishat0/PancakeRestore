@@ -42,12 +42,13 @@ struct SettingsView: View {
                         Button("Add Another Apple ID") { Task { await model.addAccount() } }
                             .disabled(model.isDownloading)
                         Button("Sign Out", role: .destructive) { confirmSignOut = true }
+                            .disabled(model.isDownloading)
                     }
                 } header: {
                     Text("Account")
                 } footer: {
-                    if model.isDownloading && !model.otherAccounts.isEmpty {
-                        Text("Pause or finish downloads before switching Apple IDs.")
+                    if model.isDownloading {
+                        Text("Pause or finish downloads before signing out or switching Apple IDs.")
                     } else if !model.otherAccounts.isEmpty {
                         Text("Every Apple ID here stays signed in on this device. Sign Out removes only the current one.")
                     }
@@ -61,6 +62,18 @@ struct SettingsView: View {
                     Text(model.rememberPassword
                          ? "Your password is kept encrypted on this device so PancakeRestore can sign you back in when Apple asks."
                          : "Your password is never stored. You'll need to sign in again each time Apple ends your session, which can be every few days.")
+                }
+
+                Section {
+                    Picker("Load versions from", selection: $model.versionMode) {
+                        ForEach(VersionMode.allCases) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
+                } header: {
+                    Text("Versions")
+                } footer: {
+                    Text(model.versionMode.explanation)
                 }
 
                 Section {

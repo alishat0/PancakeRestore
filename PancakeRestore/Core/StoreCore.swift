@@ -94,6 +94,7 @@ struct CoreProgress: Decodable, Equatable {
     var label: String {
         switch phase {
         case "downloadingComponents": "Downloading Apple components…"
+        case "unpackingComponents": "Unpacking Apple components…"
         case "signingIn": "Setting up and signing in…"
         case "preparing": "Preparing…"
         case "listingVersions": "Fetching versions…"
@@ -164,7 +165,7 @@ enum KeychainKey {
     private static let service = "PancakeRestore.CoreKey"
 
     static func hex() throws -> String {
-        if let existing = read() { return existing }
+        if let existing = try read() { return existing }
         var bytes = [UInt8](repeating: 0, count: 32)
         guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else {
             throw CoreError(kind: "internal", message: "Could not create a random key.")
@@ -180,10 +181,13 @@ enum KeychainKey {
         guard status == errSecSuccess || status == errSecDuplicateItem else {
             throw CoreError(kind: "internal", message: "Could not save the credential key (\(status)).")
         }
-        return read() ?? value
+        guard let saved = try read() else {
+            throw CoreError(kind: "internal", message: "Could not read back the credential key. Close PancakeRestore and open it again.")
+        }
+        return saved
     }
 
-    private static func read() -> String? {
+    private static func read() throws -> String? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -191,8 +195,11 @@ enum KeychainKey {
             kSecMatchLimit as String: kSecMatchLimitOne,
         ]
         var item: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
-              let data = item as? Data else { return nil }
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let data = item as? Data else {
+            throw CoreError(kind: "internal", message: "Could not read the credential key (\(status)). Close PancakeRestore and open it again.")
+        }
         return String(decoding: data, as: UTF8.self)
     }
 }

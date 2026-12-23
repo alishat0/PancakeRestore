@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -109,7 +110,7 @@ func initialise(cfg initConfig) error {
 
 func dispatch(op int64, method string, raw []byte) (any, error) {
 	started := time.Now()
-	quiet := method == "versionMetadata" || method == "accountInfo" || method == "packageInfo"
+	quiet := method == "versionMetadata" || method == "accountInfo" || method == "packageInfo" || method == "appArtwork"
 
 	if !quiet {
 		logInfo("%s: started", method)
@@ -157,7 +158,10 @@ func run(op int64, method string, raw []byte) (any, error) {
 			return nil, err
 		}
 
-		return downloadResult{Path: args.Path, BundleID: info.BundleID, DisplayVersion: info.Version, Build: info.Build, Name: info.Name}, nil
+		result := downloadResult{Path: args.Path, BundleID: info.BundleID, DisplayVersion: info.Version, Build: info.Build, Name: info.Name}
+		result.AppID, result.VersionID = readStoreIDs(args.Path)
+
+		return result, nil
 	}
 
 	callMu.Lock()
@@ -204,6 +208,15 @@ func run(op int64, method string, raw []byte) (any, error) {
 		return nil, c.forgetPassword()
 	case "accounts":
 		return c.listAccounts()
+	case "purchasedApps":
+		var args struct {
+			Platform string `json:"platform"`
+		}
+		if err := json.Unmarshal(raw, &args); err != nil {
+			return nil, err
+		}
+
+		return c.purchasedApps(args.Platform)
 	case "lookup":
 		var args appArgs
 		if err := json.Unmarshal(raw, &args); err != nil {
@@ -237,6 +250,13 @@ func run(op int64, method string, raw []byte) (any, error) {
 		_, err = c.acquireFreeLicence(account, app, platform)
 
 		return struct{}{}, err
+	case "appArtwork":
+		var args appArgs
+		if err := json.Unmarshal(raw, &args); err != nil {
+			return nil, err
+		}
+
+		return c.appArtwork(ctx, args)
 	case "versionMetadata":
 		var args versionArgs
 		if err := json.Unmarshal(raw, &args); err != nil {
@@ -322,6 +342,10 @@ type signInWatch struct {
 	stop func()
 }
 
+func isUnpacking(fetched int64, idleTicks int) bool {
+	return fetched >= componentsEstimate*99/100 && idleTicks >= 4
+}
+
 func watchSignIn(op int64) signInWatch {
 	done := make(chan struct{})
 
@@ -329,20 +353,31 @@ func watchSignIn(op int64) signInWatch {
 		ticker := time.NewTicker(250 * time.Millisecond)
 		defer ticker.Stop()
 
+		idleTicks := 0
+		lastBytes := assets.DownloadedBytes()
+
 		start := assets.DownloadedBytes()
 		wasLoaded := assets.Loaded()
 		lastLogged := int64(0)
+
+		var unpackingSince time.Time
 
 		for {
 			if loaded := assets.Loaded(); !loaded {
 				fetched := assets.DownloadedBytes() - start
 				if fetched > 0 {
-					total := int64(componentsEstimate)
-					if fetched >= total*99/100 {
-						total = fetched + fetched/50
-					}
+					total := max(int64(componentsEstimate), fetched)
 
-					operations.setProgress(op, "downloadingComponents", fetched, total)
+					if isUnpacking(fetched, idleTicks) {
+						if unpackingSince.IsZero() {
+							unpackingSince = time.Now()
+							logInfo("Downloaded %s of Apple components; unpacking them", megabytes(fetched))
+						}
+
+						operations.setPhase(op, "unpackingComponents")
+					} else {
+						operations.setProgress(op, "downloadingComponents", fetched, total)
+					}
 
 					if fetched-lastLogged >= 10_000_000 {
 						lastLogged = fetched
@@ -354,6 +389,11 @@ func watchSignIn(op int64) signInWatch {
 			} else {
 				if !wasLoaded {
 					wasLoaded = true
+
+					if !unpackingSince.IsZero() {
+						logInfo("Unpacked Apple components in %s", time.Since(unpackingSince).Round(time.Second))
+					}
+
 					if fetched := assets.DownloadedBytes() - start; fetched > 0 {
 						logInfo("Apple components ready: %s downloaded and cached", megabytes(fetched))
 					} else {
@@ -370,6 +410,12 @@ func watchSignIn(op int64) signInWatch {
 			case <-done:
 				return
 			case <-ticker.C:
+			}
+
+			if bytes := assets.DownloadedBytes(); bytes != lastBytes {
+				idleTicks, lastBytes = 0, bytes
+			} else {
+				idleTicks++
 			}
 		}
 	}()
@@ -430,6 +476,16 @@ func describeApp(args appArgs) string {
 
 func (c *core) logout() error {
 	if others, err := c.otherSavedAccounts(); err == nil && len(others) > 0 {
+		if err := c.stashCookies(); err != nil {
+			return err
+		}
+
+		if account, err := c.account(); err == nil && account.Email != "" {
+			if err := removeFile(c.cookiePath(account.Email)); err != nil {
+				return err
+			}
+		}
+
 		_ = c.store.Revoke()
 
 		if err := c.storeSavedAccounts(others); err != nil {
@@ -451,8 +507,11 @@ func (c *core) logout() error {
 		return err
 	}
 
-	if err := os.Remove(filepath.Join(c.config.StateDirectory, "cookies")); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+	stashed, _ := filepath.Glob(filepath.Join(c.config.StateDirectory, "account-cookies-*"))
+	for _, path := range append(stashed, c.cookiePath("")) {
+		if err := removeFile(path); err != nil {
+			return err
+		}
 	}
 
 	return initialise(c.config)
@@ -542,7 +601,7 @@ type versionsResult struct {
 }
 
 func (c *core) acquireFreeLicence(account appstore.Account, app appstore.App, platform appstore.Platform) (appstore.Account, error) {
-	if app.Price > 0 {
+	if app.Price > 0 || (app.Name == "" && app.Version == "") {
 		return account, appstore.ErrLicenseRequired
 	}
 
@@ -638,6 +697,8 @@ type downloadResult struct {
 	DisplayVersion string `json:"displayVersion"`
 	Build          string `json:"build,omitempty"`
 	Name           string `json:"name"`
+	AppID          int64  `json:"appId,omitempty"`
+	VersionID      string `json:"versionId,omitempty"`
 }
 
 func (c *core) download(ctx context.Context, op int64, args downloadArgs) (any, error) {
@@ -751,7 +812,62 @@ func (c *core) download(ctx context.Context, op int64, args downloadArgs) (any, 
 		}
 	}
 
+	result.AppID, result.VersionID = readStoreIDs(out.DestinationPath)
+	if result.AppID == 0 {
+		result.AppID = app.ID
+	}
+
+	if result.VersionID == "" {
+		result.VersionID = args.VersionID
+	}
+
 	return result, nil
+}
+
+func readStoreIDs(ipaPath string) (int64, string) {
+	archive, err := zip.OpenReader(ipaPath)
+	if err != nil {
+		return 0, ""
+	}
+	defer archive.Close()
+
+	for _, file := range archive.File {
+		if file.Name != "iTunesMetadata.plist" {
+			continue
+		}
+
+		reader, err := file.Open()
+		if err != nil {
+			return 0, ""
+		}
+
+		data, err := io.ReadAll(io.LimitReader(reader, 8<<20))
+		reader.Close()
+
+		if err != nil {
+			return 0, ""
+		}
+
+		metadata := map[string]any{}
+		if _, err := plist.Unmarshal(data, &metadata); err != nil {
+			return 0, ""
+		}
+
+		appID, _ := strconv.ParseInt(plistNumber(metadata["itemId"]), 10, 64)
+
+		return appID, plistNumber(metadata["softwareVersionExternalIdentifier"])
+	}
+
+	return 0, ""
+}
+
+func plistNumber(value any) string {
+	switch value.(type) {
+	case int, int64, uint64, string:
+		return fmt.Sprint(value)
+	default:
+		return ""
+	}
 }
 
 type bundleInfo struct {

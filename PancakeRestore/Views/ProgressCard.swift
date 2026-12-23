@@ -49,9 +49,10 @@ struct ProgressCard: View {
         let total = ByteCountFormatter.string(fromByteCount: progress.total, countStyle: .file)
         let size = progress.isApproximate ? "\(done) of about \(total)" : "\(done) of \(total)"
 
-        guard bytesPerSecond > 0 else { return (size, "") }
+        guard bytesPerSecond >= 1000 else { return (size, "") }
         let speed = ByteCountFormatter.string(fromByteCount: Int64(bytesPerSecond), countStyle: .file) + "/s"
         let remaining = Double(max(0, progress.total - progress.done)) / bytesPerSecond
+        guard remaining >= 1, remaining < 86_400 else { return (size, speed) }
         let formatter = DateComponentsFormatter()
         formatter.allowedUnits = remaining >= 3600 ? [.hour, .minute] : [.minute, .second]
         formatter.unitsStyle = .abbreviated

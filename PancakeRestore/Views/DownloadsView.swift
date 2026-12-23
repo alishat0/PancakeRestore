@@ -5,9 +5,9 @@ struct DownloadsView: View {
     @EnvironmentObject private var model: AppModel
     @State private var files: [URL] = []
     @State private var packages: [URL: DownloadedPackage] = [:]
-    @State private var installError: String?
     @State private var confirmDeleteAll = false
     @ObservedObject private var server = InstallServer.shared
+    @ObservedObject private var log = InstallLog.shared
 
     var body: some View {
         NavigationStack {
@@ -52,6 +52,29 @@ struct DownloadsView: View {
                     }
                 }
 
+                if !log.records.isEmpty {
+                    Section {
+                        ForEach(log.records) { record in
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(record.title).lineLimit(1)
+                                    Text("Version \(record.displayVersion)")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Button("Reinstall") { Task { await model.reinstall(record) } }
+                                    .buttonStyle(.borderless)
+                            }
+                        }
+                        .onDelete { log.remove(at: $0) }
+                    } header: {
+                        Text("Installed with PancakeRestore")
+                    } footer: {
+                        Text("Reinstall puts the same version back, downloading it again if the IPA is gone. iOS doesn't say which apps are still installed, so swipe to remove the ones you don't need.")
+                    }
+                }
+
                 Section {
                 } footer: {
                     MadeByFooter()
@@ -74,11 +97,6 @@ struct DownloadsView: View {
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text("This removes \(files.count) IPA \(files.count == 1 ? "file" : "files") from this device.")
-            }
-            .alert("Install failed", isPresented: Binding(get: { installError != nil }, set: { if !$0 { installError = nil } })) {
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text(installError ?? "")
             }
             .alert("Couldn't add IPA", isPresented: Binding(get: { model.importError != nil }, set: { if !$0 { model.importError = nil } })) {
                 Button("OK", role: .cancel) {}
@@ -165,11 +183,9 @@ struct DownloadsView: View {
                     package = try await StoreCore.shared.call(
                         "packageInfo", ["path": file.path(percentEncoded: false)], as: DownloadedPackage.self)
                 }
-                try InstallServer.shared.install(
-                    ipa: file, bundleID: package.bundleId, version: package.displayVersion,
-                    title: package.name.isEmpty ? package.bundleId : package.name)
+                model.install(package)
             } catch {
-                installError = error.localizedDescription
+                model.installError = error.localizedDescription
             }
         }
     }

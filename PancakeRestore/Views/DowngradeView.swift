@@ -5,7 +5,6 @@ struct DowngradeView: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject private var updates = UpdateChecker.shared
     @State private var confirm: String?
-    @State private var installError: String?
     @State private var versionFilter = ""
     @State private var manualVersionID = ""
 
@@ -26,6 +25,14 @@ struct DowngradeView: View {
 
                     searchSection
 
+                    if model.selected == nil {
+                        Section {
+                            NavigationLink {
+                                PurchasedView()
+                            } label: { Label("Purchased apps", systemImage: "bag") }
+                        }
+                    }
+
                     Section {
                         Toggle("Get licence for free apps", isOn: $model.acquireLicense)
                     } footer: {
@@ -42,7 +49,13 @@ struct DowngradeView: View {
                     }
 
                     if let error = model.searchError {
-                        Section { Text(error).foregroundStyle(.red) }
+                        Section {
+                            Text(error).foregroundStyle(.red)
+                            Button("Try Again") { model.retry() }
+                            if model.canAskApple {
+                                Button("Ask Apple") { model.askAppleForVersions() }
+                            }
+                        }
                     }
 
                     if !model.queue.isEmpty || model.lastDownload != nil {
@@ -56,7 +69,7 @@ struct DowngradeView: View {
                         }
                     } else if !model.searchResults.isEmpty {
                         Section("Results") {
-                            ForEach(model.searchResults) { app in
+                            ForEach(model.searchResults, id: \.key) { app in
                                 appButton(app)
                             }
                         }
@@ -70,6 +83,7 @@ struct DowngradeView: View {
                     }
                 }
                 .readableWidth()
+                .refreshable { await model.refreshVersions() }
                 .onChange(of: model.region) { _ in
                     if !model.searchResults.isEmpty {
                         Task { await model.submitQuery() }
@@ -78,18 +92,6 @@ struct DowngradeView: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle("Downgrade")
-            .alert(
-                "Load versions",
-                isPresented: Binding(get: { model.pendingApp != nil }, set: { if !$0 { model.pendingApp = nil } }),
-                presenting: model.pendingApp
-            ) { app in
-                Button("Use version server") { Task { await model.open(app, source: .server) } }
-                Button("Ask Apple") { Task { await model.open(app, source: .apple) } }
-                Button("Enter version ID manually") { Task { await model.open(app, source: .manual) } }
-                Button("Cancel", role: .cancel) {}
-            } message: { app in
-                Text("How should PancakeRestore get the versions of \(app.title)? The version server (bilin.eu.org) fills in every version number at once. Asking Apple is slower but uses nothing else.")
-            }
             .alert(
                 "Enter version ID",
                 isPresented: Binding(get: { model.manualApp != nil }, set: { if !$0 { model.manualApp = nil } }),
@@ -121,11 +123,6 @@ struct DowngradeView: View {
                 if let date = model.details[id]?.date {
                     Text("Released \(date.formatted(date: .long, time: .omitted)).")
                 }
-            }
-            .alert("Install failed", isPresented: Binding(get: { installError != nil }, set: { if !$0 { installError = nil } })) {
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text(installError ?? "")
             }
         }
     }
@@ -172,13 +169,14 @@ struct DowngradeView: View {
             AppRow(app: app)
         }
         .foregroundStyle(.primary)
+        .appMenu(app)
     }
 
     @ViewBuilder
     private var librarySections: some View {
         if !model.favourites.isEmpty {
             Section("Favourites") {
-                ForEach(model.favourites) { app in
+                ForEach(model.favourites, id: \.key) { app in
                     appButton(app)
                 }
                 .onDelete { offsets in
@@ -190,7 +188,7 @@ struct DowngradeView: View {
 
         if !model.recents.isEmpty {
             Section {
-                ForEach(model.recents) { app in
+                ForEach(model.recents, id: \.key) { app in
                     appButton(app)
                 }
             } header: {
@@ -233,7 +231,7 @@ struct DowngradeView: View {
                 .labelStyle(.iconOnly)
                 .foregroundStyle(.yellow)
                 .buttonStyle(.borderless)
-                Button { model.closeApp() } label: { Label("Close", systemImage: "xmark.circle.fill") }
+                Button { Task { model.closeApp() } } label: { Label("Close", systemImage: "xmark.circle.fill") }
                     .labelStyle(.iconOnly)
                     .foregroundStyle(.secondary)
                     .buttonStyle(.borderless)
@@ -274,14 +272,23 @@ struct DowngradeView: View {
                     .onDisappear { model.rowDisappeared(id) }
             }
         } header: {
-            Text("\(model.versionIDs.count) versions")
+            Text(versionsTitle)
         } footer: {
             VStack(alignment: .leading, spacing: 6) {
                 if !versionFilter.isEmpty {
-                    Text("Only versions whose numbers have loaded can be found. Scroll to load more, or reopen the app and choose the version server.")
+                    Text("Only versions whose numbers have loaded can be found. Scroll to load more, or choose Automatic under Settings › Versions.")
                 }
                 Text("Uninstall the app first, or offload it in Settings › General › iPhone Storage to keep its data.")
             }
+        }
+    }
+
+    private var versionsTitle: String {
+        let count = "\(model.versionIDs.count) versions"
+        switch model.versionOrigin {
+        case .server: return "\(count) · version server"
+        case .apple: return "\(count) · Apple"
+        default: return count
         }
     }
 
@@ -347,11 +354,7 @@ struct DowngradeView: View {
                 let url = URL(filePath: package.path)
                 Text("\(package.name) \(package.displayVersion) is ready.")
                 Button {
-                    do {
-                        try InstallServer.shared.install(ipa: url, bundleID: package.bundleId, version: package.displayVersion, title: package.name)
-                    } catch {
-                        installError = error.localizedDescription
-                    }
+                    model.install(package)
                 } label: { Label("Install", systemImage: "arrow.down.app") }
                 ShareLink(item: url) { Label("Share IPA", systemImage: "square.and.arrow.up") }
                 Text("After installing, turn off Settings › App Store › App Updates, or iOS may update it back.")

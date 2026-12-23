@@ -63,9 +63,27 @@ The target app must meet the following requirements:
 Then:
 1. Sign in. The first sign-in downloads about 242 MB of Apple components straight from Apple and can take a few minutes.
 2. Search for an app by name, or paste an App Store link, app ID or bundle ID. You can change the store region for searching, and star apps to keep them in Favourites.
-3. Choose how to load versions: the **version server** (fast, fills in every version number at once), **Apple** (slower, uses nothing else), or **enter a version ID manually**.
+3. Its versions load straight away from the version server and are then checked with Apple. To use only one of them, change **Load versions from** in Settings. You can also tap **Enter a version ID manually**.
 4. Pick a version, download it, then tap **Install** and accept the iOS prompt.
 5. Turn off **Settings › App Store › App Updates**, or iOS may update the app back to the latest version.
+
+### Keeping an app's data
+Offloading removes an app but keeps its data, so you can put an older version back on top of it. Back up anything important first, and remember that an older version may not be able to read data saved by a newer one.
+
+**If the App Store version is installed:**
+1. Download the version you want in PancakeRestore, but don't install it yet.
+2. Go to **Settings › General › iPhone Storage** (or **iPad Storage**), pick the app and tap **Offload App**.
+3. Go back to PancakeRestore and tap **Install**. Don't tap the offloaded icon on the Home Screen, as that downloads the latest version.
+
+**If you already downgraded it,** iOS only shows **Delete App**, which removes the data too. To get **Offload App** back:
+1. Update the app from the App Store, but don't open it.
+2. Offload it, then install the version you want from PancakeRestore as above.
+
+### Purchased and removed apps
+**Purchased apps** on the Downgrade screen lists everything your Apple ID already has, including apps that are no longer on the App Store. Tap **Removed** to see only those. A removed app can be downloaded for as long as Apple keeps its files, and only if your Apple ID got it before it was removed.
+
+### More
+Apps you install are listed under **Installed with PancakeRestore** in Downloads. **Reinstall** puts the same version back, downloading it again if you deleted the IPA.
 
 PancakeRestore remembers your password, encrypted on your device, so it can sign you back in when Apple asks. If you'd rather it never stored your password, turn off **Remember password**. You'll then need to sign in again whenever Apple ends your session.
 
@@ -79,7 +97,7 @@ PancakeRestore checks GitHub for new releases when it opens and shows a banner w
 
 ## Troubleshooting
 - **"anisette provisioning returned HTTP 503":** Apple is limiting sign-in attempts from your network. Wait a while, or switch between Wi-Fi and mobile data, and try again.
-- **"That code didn't work":** The 2FA code was wrong or expired. Sign in again to get a new one.
+- **No 2FA code arrives, or it doesn't work:** Check your password first. In testing, a wrong password shows the code screen but no code is sent. Tap **Send a New Code** to ask again, or get one from **Settings › [your name] › Sign-In & Security › Two-Factor Authentication › Get Verification Code**.
 - **App went back to the latest version:** iOS updated it automatically. Turn off **Settings › App Store › App Updates** and install the old version again.
 - **Install doesn't start:** The install link needs an online manifest service (default `api.palera.in`). If it's down, change it in Settings.
 - **App crashes on launch:** Only install downgraded apps with the **Install** button. Re-signing App Store IPAs with SideStore, AltStore or LiveContainer breaks them.
@@ -93,7 +111,7 @@ PancakeRestore checks GitHub for new releases when it opens and shows a banner w
 - [1rhino2](https://github.com/1rhino2): [unicorn-tci](https://github.com/1rhino2/unicorn-tci), the interpreter build of the [Unicorn Engine](https://github.com/unicorn-engine/unicorn) CPU emulator. GPL-2.0.
 - [jailbreak.party](https://github.com/jailbreakdotparty) and [Mineek](https://github.com/mineek): [PancakeStore](https://github.com/jailbreakdotparty/PancakeStore) and [MuffinStore Jailed](https://github.com/mineek/MuffinStoreJailed-Public), which inspired this project and showed the install method (local server and `itms-services`). No code from them is included.
 - [palera.in](https://palera.in): the manifest service used for installs.
-- [bilin.eu.org](https://apis.bilin.eu.org): the optional quick version history.
+- [bilin.eu.org](https://apis.bilin.eu.org): the version server. You can turn it off in Settings.
 
 The licences of ipatool, Asspp and Unicorn are in [`Licenses/`](Licenses). No Apple code is included in this repository or the app; it is downloaded from Apple on first sign-in.
 

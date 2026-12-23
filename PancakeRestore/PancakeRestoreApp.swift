@@ -52,6 +52,12 @@ struct RootView: View {
                 .tabItem { Label("Settings", systemImage: "gearshape") }
                 .tag(AppTab.settings)
         }
+        .alert("Install failed", isPresented: Binding(get: { model.installError != nil }, set: { if !$0 { model.installError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(model.installError ?? "")
+        }
+        .onChange(of: model.tab) { _ in hideKeyboard() }
         .onChange(of: scenePhase) { phase in
             if phase == .active {
                 model.resumeInterruptedDownloads()

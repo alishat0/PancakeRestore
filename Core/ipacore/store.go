@@ -84,7 +84,7 @@ func (k *fileKeychain) startFresh(reason error) (map[string][]byte, error) {
 		return nil, fmt.Errorf("%v; could not set it aside: %w", reason, err)
 	}
 
-	logWarn("%v; Sign in again.", reason)
+	logWarn("%v; sign in again.", reason)
 
 	return map[string][]byte{}, nil
 }

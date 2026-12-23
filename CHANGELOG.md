@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.5
+
+- Purchased apps: browse everything your Apple ID has, including apps removed from the App Store.
+- Reinstall list in Downloads: put back the same version of an app in one tap.
+- Versions load straight away when you open an app. Choose where they come from in Settings.
+- Pull down to refresh the version list.
+- Long-press an app to add it to Favourites, share its link, or copy its app ID or bundle ID.
+- Send a New Code button when Apple asks for a 2FA code.
+- Updated to the latest ipatool, which fixes a sign-in problem and the "pinned image" error.
+- Fixed a multiple Apple ID cookie issue. If you use more than one, sign out of all of them once and sign back in.
+- Fixed sign-in looking stuck at 98%.
+
+## 0.4.1
+
+- Added iOS 16.0 support.
+
 ## 0.4
 
 - Download queue: pick more versions while one is downloading.
